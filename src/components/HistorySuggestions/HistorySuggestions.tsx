@@ -9,6 +9,7 @@ import { Suggestion } from '#types/suggestionType';
 import SuggestionList, { SuggestionListRef } from '#ui/SuggestionList';
 import { decodeUrlHuman } from '#utils/getHumanReadableUrl';
 import { openUrl } from '#utils/openUrl';
+import { createHistorySearchIndex, searchHistory } from '#utils/searchHistory';
 
 type HistoryItem = browser.History.HistoryItem;
 
@@ -19,25 +20,29 @@ const HistorySuggestions: FC = () => {
 
   const suggestionListRef = useRef<SuggestionListRef>(null);
 
-  const [historyList, setHistoryList] = useState<HistoryItem[]>();
+  const [historyIndex, setHistoryIndex] = useState<ReturnType<typeof createHistorySearchIndex>>([]);
 
   useEffect(() => {
+    let active = true;
+
     (async () => {
       const historyList = await browser.history.search({
-        text: query,
+        text: '',
         startTime: Date.now() - 365 * 24 * 60 * 60 * 1000,
-        maxResults: 20,
+        // Request the whole period so an older matching URL is not lost before decoding.
+        maxResults: 2 ** 31 - 1,
       });
-      const filteredHistoryList = historyList.filter(
-        (historyItem) => !historyItem.url?.startsWith('file:///'),
-      );
-      setHistoryList(filteredHistoryList);
+      if (active) setHistoryIndex(createHistorySearchIndex(historyList));
     })();
-  }, [query]);
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const suggestions = useMemo<Suggestion[]>(
     () =>
-      (historyList || [])
+      searchHistory(historyIndex, query)
         .filter((historyItem): historyItem is SetRequired<HistoryItem, 'url'> => !!historyItem.url)
         .map((historyItem) => ({
           title: historyItem.title,
@@ -47,7 +52,7 @@ const HistorySuggestions: FC = () => {
             c: () => openUrl(historyItem.url, true),
           },
         })),
-    [historyList],
+    [historyIndex, query],
   );
 
   useHotkeys(
